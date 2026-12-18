@@ -3,7 +3,7 @@
  * A GPX shared from another app (e.g. OsmAnd) is POSTed to ./share; it is
  * stashed in a cache and the page is opened with ?shared to pick it up.
  */
-const SHELL = 'gpx-stats-v1';
+const SHELL = 'gpx-stats-v2';
 const ASSETS = ['./', './index.html', './analyze.js', './map.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 const CDN = ['https://cdnjs.cloudflare.com/', 'https://fonts.googleapis.com/', 'https://fonts.gstatic.com/'];
 
