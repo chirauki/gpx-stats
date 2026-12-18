@@ -1,0 +1,29 @@
+{
+  "name": "Estadísticas de ruta en moto",
+  "short_name": "Ruta moto",
+  "description": "Inclinación, frenadas y aceleraciones de una grabación GPX, calculadas en el móvil.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d1c24",
+  "theme_color": "#0d1c24",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "share_target": {
+    "action": "./share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "files": [
+        {
+          "name": "gpx",
+          "accept": [".gpx", "application/gpx+xml", "application/gpx", "application/octet-stream", "application/xml", "text/xml", "text/plain"]
+        }
+      ]
+    }
+  }
+}

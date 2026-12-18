@@ -1,0 +1,4 @@
+# Ride recordings are personal location data: never commit them.
+*.gpx
+*.GPX
+.DS_Store

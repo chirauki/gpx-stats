@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estadísticas de ruta en moto</title>
+<meta name="claude:search" content="Analizador de grabaciones GPX de rutas en moto que calcula, solo con datos GPS, la inclinación en curva, las fuerzas de frenada y aceleración, velocidades, altitud y desnivel. Se carga un archivo GPX y la página dibuja la traza coloreada por inclinación, gráficas a lo largo de la distancia y listas de las curvas más inclinadas y las frenadas más fuertes. Estilo de mapa topográfico; parecido a las estadísticas de fin de ruta de las apps de navegación para moto.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#0d1c24">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#f7f5ee,#0d1c24);--ink:light-dark(#13242e,#e8eee9);--muted:light-dark(#5a686d,#9db0b4);
+  --rule:light-dark(#dcd6c4,#243944);--panel:light-dark(#fffefa,#112530);
+  --sea:light-dark(#bfe3ee,#143341);--brown:light-dark(#a8551b,#e39a5f);--track:light-dark(#b9b2a0,#4d6470);
+  --l1:#e9b200;--l2:#f07c00;--l3:#d62828;--l4:light-dark(#8e0b52,#e0479a);
+  --acc:light-dark(#1f7a8c,#4fb3c7);--brk:light-dark(#c1121f,#ff5a5f);--focus:light-dark(#0b4f8a,#8ec5ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Overpass,system-ui,sans-serif;overflow-x:clip;font-variant-numeric:tabular-nums}
+.band{padding-block:clamp(20px,3vw,44px);padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-weight:800;font-size:clamp(30px,5vw,48px);line-height:1.05;margin:0 0 6px}
+h2{font-weight:800;font-size:clamp(22px,3vw,30px);line-height:1.1;margin:0 0 14px}
+h3{font-weight:800;font-size:19px;margin:0 0 8px}
+p{margin:0 0 10px;max-width:70ch}
+small,.muted{color:var(--muted)}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+
+/* top band */
+.top{background:var(--sea)}
+.head{display:flex;flex-wrap:wrap;gap:16px 24px;align-items:flex-end;justify-content:space-between}
+.head p{margin:0}
+.drop{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px;border-radius:999px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:800;cursor:pointer}
+.btn.ghost{background:transparent;color:var(--ink)}
+#file{position:absolute;width:1px;height:1px;opacity:0}
+.meta{margin-top:14px;display:flex;flex-wrap:wrap;gap:6px 18px;font-size:15px}
+.meta b{font-weight:800}
+.warn{margin-top:12px;padding:10px 14px;border-radius:10px;background:light-dark(#fff3cd,#3a2f0a);border:1px solid light-dark(#e9b200,#8a6d00);max-width:80ch}
+.warn:empty{display:none}
+body.dragging .top{outline:4px dashed var(--brown);outline-offset:-10px}
+
+/* days */
+.days{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-top:16px}
+.days:empty{display:none}
+.chip{flex:none;min-height:44px;padding:4px 14px;border-radius:12px;border:2px solid var(--ink);background:transparent;cursor:pointer;text-align:left;line-height:1.2}
+.chip small{display:block;font-size:13px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.chip[aria-pressed=true] small{color:inherit;opacity:.8}
+
+/* hero */
+.hero{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:clamp(16px,3vw,40px);align-items:start}
+@media(max-width:820px){.hero{grid-template-columns:minmax(0,1fr)}}
+.mapbox{position:relative;background:var(--panel);border:1px solid var(--rule);border-radius:14px;overflow:hidden}
+#map{display:block;width:100%;height:auto;aspect-ratio:4/3;touch-action:manipulation;cursor:crosshair}
+#lmap{width:100%;aspect-ratio:4/3;z-index:0;background:var(--sea)}
+@media(max-width:600px){#lmap{aspect-ratio:1/1}}
+.leaflet-container{font:13px Overpass,system-ui,sans-serif}
+.leanTip{font-weight:800;font-size:13px}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .leaflet-tile-pane{filter:brightness(.72) contrast(1.15)}}
+:root[data-theme=dark] .leaflet-tile-pane{filter:brightness(.72) contrast(1.15)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;padding:10px 14px;border-top:1px solid var(--rule);font-size:14px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:22px;height:6px;border-radius:3px;display:inline-block}
+.lean-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px}
+.big{font-weight:800;font-size:clamp(44px,7vw,68px);line-height:1}
+.big sup{font-size:.5em;vertical-align:.7em}
+.lab{font-size:15px;color:var(--muted)}
+.lean-pair>div{padding:14px 16px;border-radius:14px;background:var(--panel);border:1px solid var(--rule)}
+.figs{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
+.fig{padding:10px 0;border-top:1px solid var(--rule)}
+.fig b{display:block;font-weight:800;font-size:24px;line-height:1.15}
+.fig small{display:block;font-size:14px}
+
+/* charts */
+.charts{background:var(--panel);border-block:1px solid var(--rule)}
+.readout{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:4px 18px;padding:10px 0;background:var(--panel);border-bottom:1px solid var(--rule);font-size:15px}
+.readout b{font-weight:800}
+.chart{margin-top:14px}
+.chart h3{display:flex;justify-content:space-between;gap:10px;font-size:16px;margin:0 0 2px}
+.chart h3 span{font-weight:400;color:var(--muted);font-size:14px}
+.chart svg{display:block;width:100%;height:120px;touch-action:pan-y;cursor:crosshair}
+.chart svg text{font:13px Overpass,system-ui,sans-serif;fill:var(--muted)}
+
+/* lists */
+.lists{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:clamp(16px,3vw,36px)}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-weight:600;color:var(--muted);font-size:14px;padding:6px 8px;border-bottom:2px solid var(--rule)}
+td{padding:8px;border-bottom:1px solid var(--rule)}
+td.n,th.n{text-align:right}
+tbody tr{cursor:pointer}
+tbody tr:hover,tbody tr.on{background:light-dark(#efe9da,#183340)}
+.sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:1px}
+.empty{color:var(--muted);padding:10px 0}
+.maplinks{padding:10px 14px;border-top:1px solid var(--rule);font-size:14px;color:var(--muted)}
+.maplinks a{color:var(--focus);font-weight:600;display:inline-block;padding:6px 0;margin-right:14px}
+
+/* notes */
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px 36px}
+details{border-top:1px solid var(--rule);padding:10px 0}
+summary{cursor:pointer;font-weight:800;min-height:32px}
+.params{font-size:15px}
+.params td{padding:5px 8px}
+label.set{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0}
+select{min-height:44px;font-size:16px;padding:0 10px;border-radius:10px;border:2px solid var(--ink);background:var(--panel)}
+.loading{opacity:.55;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){.loading{transition:opacity .2s}}
+</style>
+</head>
+<body>
+
+<header class="band top">
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h1>Estadísticas de ruta en moto</h1>
+        <p>Inclinación, frenadas y aceleraciones calculadas solo con el GPS del archivo GPX. Todo se procesa en tu navegador.</p>
+      </div>
+      <div class="drop">
+        <label class="btn" for="file">Abrir GPX</label>
+        <input id="file" type="file">
+        <span class="muted">o arrástralo aquí</span>
+      </div>
+    </div>
+    <div class="meta" id="meta"></div>
+    <div class="warn" id="warn" role="status"></div>
+    <div class="days" id="days" role="group" aria-label="Día de la ruta"></div>
+  </div>
+</header>
+
+<main id="main">
+<section class="band">
+  <div class="wrap hero">
+    <div>
+      <div class="mapbox">
+        <div id="lmap" hidden></div>
+        <svg id="map" hidden viewBox="0 0 400 300" role="img" aria-label="Traza de la ruta coloreada por inclinación"></svg>
+        <div class="legend" aria-label="Leyenda de inclinación">
+          <span><i style="background:var(--track)"></i>menos de 10°</span>
+          <span><i style="background:var(--l1)"></i>10–20°</span>
+          <span><i style="background:var(--l2)"></i>20–30°</span>
+          <span><i style="background:var(--l3)"></i>30–40°</span>
+          <span><i style="background:var(--l4)"></i>40° o más</span>
+        </div>
+        <div class="maplinks" id="maplinks"></div>
+      </div>
+    </div>
+    <div>
+      <div class="lean-pair">
+        <div><div class="lab">Inclinación máx. izquierda</div><div class="big" id="leanL">–</div><small id="leanLs"></small></div>
+        <div><div class="lab">Inclinación máx. derecha</div><div class="big" id="leanR">–</div><small id="leanRs"></small></div>
+      </div>
+      <div class="figs" id="figs"></div>
+    </div>
+  </div>
+</section>
+
+<section class="band charts" aria-label="Gráficas a lo largo de la distancia">
+  <div class="wrap">
+    <h2>A lo largo de la ruta</h2>
+    <div class="readout" id="readout" aria-live="polite">Toca o pasa el dedo por una gráfica o por la traza.</div>
+    <div id="charts"></div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap lists">
+    <div>
+      <h2>Curvas más inclinadas</h2>
+      <table id="tCurves"><thead><tr><th>Curva</th><th class="n">Inclinación</th><th class="n">Velocidad</th><th class="n">Km</th></tr></thead><tbody></tbody></table>
+    </div>
+    <div>
+      <h2>Frenadas más fuertes</h2>
+      <table id="tBrakes"><thead><tr><th>Frenada</th><th class="n">Pico</th><th class="n">Velocidad</th><th class="n">Km</th></tr></thead><tbody></tbody></table>
+      <h3 style="margin-top:24px">Aceleraciones más fuertes</h3>
+      <table id="tAccels"><thead><tr><th>Aceleración</th><th class="n">Pico</th><th class="n">Velocidad</th><th class="n">Km</th></tr></thead><tbody></tbody></table>
+    </div>
+  </div>
+</section>
+
+<section class="band" style="border-top:1px solid var(--rule)">
+  <div class="wrap">
+    <h2>Cómo se calcula</h2>
+    <div class="notes">
+      <div>
+        <p><b>Inclinación</b> ≈ atan(v·ω/g): la velocidad por la velocidad de giro, que sale del cambio de rumbo entre puntos separados unos segundos. Es la inclinación del conjunto moto + piloto; en off-road, si descuelgas la moto, la moto va más inclinada de lo que marca.</p>
+        <p><b>Aceleración y frenada</b> = cambio de velocidad por segundo, en g (1 g = 9,81 m/s²). Si el GPX trae la velocidad del GPS por punto, se usa esa; si no, se calcula a partir de las posiciones.</p>
+        <p>Con 1 punto por segundo, los picos de curvas muy cortas (horquillas) y de frenazos breves salen suavizados. En una ruta de carretera el cálculo dio 33° frente a los 32° que marcó Calimoto en la misma ruta.</p>
+      </div>
+      <div>
+        <details id="pDet">
+          <summary>Parámetros de filtrado</summary>
+          <label class="set" for="win">Ventana de giro para la inclinación
+            <select id="win">
+              <option value="3">±3 s (picos más altos, más ruido)</option>
+              <option value="4">±4 s</option>
+              <option value="5" selected>±5 s (calibrada)</option>
+              <option value="6">±6 s (más suave)</option>
+            </select>
+          </label>
+          <div class="scroll"><table class="params" id="params"><tbody></tbody></table></div>
+        </details>
+        <details>
+          <summary>Puntos descartados</summary>
+          <div id="dropped" class="params"></div>
+        </details>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="analyze.js"></script>
+<script src="map.js"></script>
+<script>
+{
+const A = window.GpxAnalysis;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nf = (x, d = 0) => x === null || x === undefined || !Number.isFinite(x) ? '–' : x.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d });
+const kmh = (v) => nf(v * 3.6);
+const dur = (s) => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} h ${m} min` : `${m} min`; };
+const dateFmt = (t, o) => new Date(t * 1000).toLocaleString('es-ES', o);
+const LEAN_COLORS = ['var(--track)', 'var(--l1)', 'var(--l2)', 'var(--l3)', 'var(--l4)'];
+const leanBin = (x) => x === null ? 0 : Math.min(4, Math.floor(Math.abs(x) / 10));
+const leanColor = (x) => LEAN_COLORS[leanBin(x)];
+
+let state = { file: null, days: [], day: -1, cache: new Map(), res: null, cursor: null };
+
+// ---------- sample route (synthetic, so the page opens with something to look at) ----------
+function synthRoute() {
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const gauss = () => { let s = 0; for (let i = 0; i < 6; i++) s += rnd(); return (s - 3) / 0.7; };
+  const G = A.G, plan = [];
+  for (let k = 0; k < 70; k++) {
+    plan.push({ len: 60 + rnd() * 500 });
+    const r = 20 + rnd() ** 1.6 * 260, lean = 12 + rnd() * 30;
+    plan.push({ r, ang: (40 + rnd() * 130) * Math.PI / 180, dir: rnd() < 0.5 ? -1 : 1,
+      vc: Math.min(Math.sqrt(G * r * Math.tan(lean * Math.PI / 180)), 95 / 3.6) });
+  }
+  const pts = []; let x = 0, y = 0, h = 0.6, v = 8, s = 0, t = Date.UTC(2026, 5, 6, 7, 30) / 1000, nx = 0, ny = 0, tick = 0;
+  const lat0 = 42.3, lon0 = 1.7, dt = 0.1, vmax = 100 / 3.6;
+  const rec = () => {
+    nx = 0.8 * nx + 0.9 * gauss(); ny = 0.8 * ny + 0.9 * gauss();
+    pts.push({ lat: lat0 + (y + ny) / 111320, lon: lon0 + (x + nx) / (111320 * Math.cos(lat0 * Math.PI / 180)),
+      t, ele: 700 + 260 * Math.sin(s / 4200) + 70 * Math.sin(s / 900) + gauss() * 1.5, speed: null, hdop: null, segStart: pts.length === 0 });
+  };
+  for (let k = 0; k < plan.length; k++) {
+    const e = plan[k], next = plan[k + 1];
+    if (e.len) {
+      let left = e.len;
+      while (left > 0) {
+        const vn = next ? next.vc : 5, brakeDist = (v * v - vn * vn) / (2 * 0.42 * G);
+        v = left <= brakeDist ? Math.max(vn, v - 0.42 * G * dt) : Math.min(vmax, v + 0.28 * G * dt);
+        x += Math.sin(h) * v * dt; y += Math.cos(h) * v * dt; left -= v * dt; s += v * dt; t += dt;
+        if (++tick % 10 === 0) rec();
+      }
+    } else {
+      let left = e.r * e.ang;
+      while (left > 0) {
+        v = v < e.vc ? Math.min(e.vc, v + 0.28 * G * dt) : e.vc;
+        h += e.dir * v / e.r * dt;
+        x += Math.sin(h) * v * dt; y += Math.cos(h) * v * dt; left -= v * dt; s += v * dt; t += dt;
+        if (++tick % 10 === 0) rec();
+      }
+    }
+  }
+  return pts;
+}
+
+// ---------- loading ----------
+async function loadFile(f) {
+  document.body.classList.add('loading');
+  $('meta').textContent = `Leyendo ${f.name} (${nf(f.size / 1048576, 1)} MB)…`;
+  $('warn').textContent = '';
+  try {
+    const text = await f.text();
+    await new Promise((r) => setTimeout(r, 0));
+    const g = A.parseGpx(text);
+    if (g.points.length < 10) {
+      $('meta').textContent = f.name;
+      $('warn').textContent = g.points.length
+        ? 'El archivo tiene muy pocos puntos con hora para analizarlo.'
+        : 'El archivo no tiene puntos de traza con hora. Las rutas planificadas no sirven: hace falta una grabación.';
+      return;
+    }
+    setData({ name: f.name, title: g.name, creator: g.creator, points: g.points, sample: false });
+  } catch (err) {
+    $('warn').textContent = 'No se pudo leer el archivo: ' + err.message;
+  } finally {
+    document.body.classList.remove('loading');
+  }
+}
+
+function setData(file) {
+  state.file = file;
+  state.days = A.splitDays(file.points);
+  state.cache = new Map();
+  state.day = -1;
+  renderDays();
+  run();
+}
+
+function opts() { return { leanWindowS: +$('win').value }; }
+
+function run() {
+  const key = state.day + '|' + $('win').value;
+  let res = state.cache.get(key);
+  if (!res) {
+    const pts = state.day < 0 ? state.file.points : state.days[state.day];
+    res = A.analyze(pts, opts());
+    state.cache.set(key, res);
+  }
+  state.res = res;
+  state.cursor = null;
+  renderAll();
+}
+
+// ---------- rendering ----------
+function renderDays() {
+  const el = $('days');
+  if (state.days.length < 2) { el.innerHTML = ''; return; }
+  const chip = (i, label, sub) => `<button class="chip" data-day="${i}" aria-pressed="${state.day === i}">${esc(label)}<small>${esc(sub)}</small></button>`;
+  const total = state.file.points;
+  el.innerHTML = chip(-1, 'Todo', `${state.days.length} días`) + state.days.map((d, i) =>
+    chip(i, `Día ${i + 1}`, dateFmt(d[0].t, { weekday: 'short', day: 'numeric', month: 'short' }))).join('');
+  void total;
+}
+
+function renderAll() {
+  const r = state.res, s = r.summary, f = state.file;
+  $('main').hidden = false;
+  // meta line
+  const parts = [];
+  parts.push(`<span><b>${esc(f.sample ? 'Ruta de ejemplo' : f.name)}</b>${f.sample ? ' (sintética, generada en la página)' : ''}</span>`);
+  if (f.title && !f.sample) parts.push(`<span>${esc(f.title)}</span>`);
+  if (s.start) parts.push(`<span>${esc(dateFmt(s.start, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</span>`);
+  if (f.creator) parts.push(`<span>Grabado con ${esc(f.creator.replace(/\s*\(?https?:\/\/\S+\)?/g, '').replace(/\s*-\s*$/, '') || f.creator)}</span>`);
+  parts.push(`<span>Muestreo: <b>${nf(r.sampling.medianDt, r.sampling.medianDt < 10 ? 1 : 0)} s</b> entre puntos · ${r.sampling.gaps} hueco${r.sampling.gaps === 1 ? '' : 's'} de más de ${r.params.segmentGapS} s</span>`);
+  parts.push(`<span>Velocidad: ${r.speedSource === 'gps' ? 'del GPS (en el archivo)' : 'calculada de las posiciones'}</span>`);
+  $('meta').innerHTML = parts.join('');
+  const warns = [];
+  if (r.sampling.lowSampling) warns.push(`Hay ${nf(r.sampling.medianDt, 1)} s entre puntos: con más de 2 s la inclinación y las frenadas salen muy por debajo de las reales. En OsmAnd, pon el intervalo de grabación en 1 s.`);
+  if (!r.series.t.length) warns.push('No quedan tramos válidos tras el filtrado.');
+  $('warn').textContent = warns.join(' ');
+  document.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', String(+c.dataset.day === state.day)));
+
+  // lean
+  const leanBox = (v, id) => {
+    $(id).innerHTML = v ? `${nf(Math.abs(v.value))}<sup>°</sup>` : '–';
+    $(id + 's').textContent = v ? `a ${kmh(r.series.v[v.i])} km/h · km ${nf(r.series.d[v.i] / 1000, 1)}` : '';
+  };
+  leanBox(s.leanL, 'leanL'); leanBox(s.leanR, 'leanR');
+
+  const G = A.G;
+  const figs = [
+    ['Frenada máx.', s.brake ? `${nf(-s.brake.value, 2)} g` : '–', s.brake ? `${nf(-s.brake.value * G, 1)} m/s² a ${kmh(r.series.v[s.brake.i])} km/h` : ''],
+    ['Aceleración máx.', s.accel ? `${nf(s.accel.value, 2)} g` : '–', s.accel ? `${nf(s.accel.value * G, 1)} m/s² a ${kmh(r.series.v[s.accel.i])} km/h` : ''],
+    ['Velocidad máx.', s.vMax ? `${kmh(s.vMax.value)} km/h` : '–', s.vMax ? `km ${nf(r.series.d[s.vMax.i] / 1000, 1)}` : ''],
+    ['Velocidad media', s.vAvg ? `${kmh(s.vAvg)} km/h` : '–', 'en movimiento'],
+    ['Distancia', `${nf(s.distance / 1000, 1)} km`, ''],
+    ['Tiempo en movimiento', dur(s.movingTime), `de ${dur(s.totalTime)} en total`],
+    ['Altitud máx.', s.eleMax ? `${nf(s.eleMax.value)} m` : '–', s.eleMin ? `mín. ${nf(s.eleMin.value)} m` : ''],
+    ['Desnivel', `+${nf(s.gain)} m`, `−${nf(s.loss)} m`]
+  ];
+  $('figs').innerHTML = figs.map(([l, b, sm]) => `<div class="fig"><span class="lab">${l}</span><b>${b}</b><small>${sm}</small></div>`).join('');
+
+  renderLists();
+  renderParams();
+  drawMap();
+  drawCharts();
+  setCursor(null);
+}
+
+function rowsHtml(list, kind) {
+  const S = state.res.series;
+  if (!list.length) return `<tr><td colspan="4" class="empty">Ninguna en esta ruta.</td></tr>`;
+  return list.slice(0, 10).map((e, k) => {
+    let name, val, sw;
+    if (kind === 'curve') {
+      name = e.peakValue < 0 ? 'Izquierda' : 'Derecha';
+      val = `${nf(Math.abs(e.peakValue))}°`; sw = leanColor(e.peakValue);
+    } else {
+      name = `${kmh(e.vStart)} → ${kmh(e.vEnd)} km/h`;
+      val = `${nf(Math.abs(e.peakValue), 2)} g`; sw = kind === 'brake' ? 'var(--brk)' : 'var(--acc)';
+    }
+    const speed = kind === 'curve' ? `${kmh(e.vPeak)} km/h` : `${nf(e.duration)} s`;
+    return `<tr data-i="${e.peak}" tabindex="0"><td><span class="sw" style="background:${sw}"></span>${kind === 'curve' ? k + 1 + '. ' : ''}${name}</td><td class="n"><b>${val}</b></td><td class="n">${speed}</td><td class="n">${nf(S.d[e.peak] / 1000, 1)}</td></tr>`;
+  }).join('');
+}
+
+function renderLists() {
+  const r = state.res;
+  $('tCurves').tBodies[0].innerHTML = rowsHtml(r.curves, 'curve');
+  $('tBrakes').tBodies[0].innerHTML = rowsHtml(r.brakes, 'brake');
+  $('tAccels').tBodies[0].innerHTML = rowsHtml(r.accels.slice(0, 5), 'accel');
+  $('tBrakes').tHead.rows[0].cells[2].textContent = 'Duración';
+  $('tAccels').tHead.rows[0].cells[2].textContent = 'Duración';
+}
+
+function renderParams() {
+  const p = state.res.params;
+  const rows = [
+    ['Precisión (hdop) máxima, si el GPX la trae', `${p.maxHdop}`],
+    ['Hueco que corta el tramo', `${p.segmentGapS} s`],
+    ['Salto de posición', `> ${nf(p.maxSpeedMs * 3.6)} km/h o > ${nf(p.maxAccelG, 1)} g`],
+    ['Filtro de velocidad (Hampel)', `${p.hampelWindow} puntos, ${p.hampelK}σ, mín. ${nf(p.hampelFloorMs * 3.6)} km/h`],
+    ['Suavizado de velocidad', `media de ${p.speedSmoothWindow} puntos`],
+    ['Ventana de giro', `±${p.leanWindowS} s, tramos ≥ ${p.leanMinChordM} m, mediana de 3`],
+    ['Velocidad mínima para inclinación', `${nf(p.leanMinSpeedMs * 3.6)} km/h`],
+    ['Inclinación imposible', `> ${p.leanMaxDeg}°`],
+    ['Curva', `> ${p.curveMinLeanDeg}° durante ≥ ${p.curveMinDurationS} s (pausas < ${p.curveMergeGapS} s)`],
+    ['Frenada / aceleración', `> ${nf(p.eventMinG, 2)} g durante ≥ ${p.eventMinDurationS} s`],
+    ['Altitud', `mediana ${p.eleMedianWindow} + media ${p.eleMeanWindow}, desnivel en pasos ≥ ${p.eleHysteresisM} m`],
+    ['En movimiento', `> ${nf(p.movingMinSpeedMs * 3.6)} km/h`]
+  ];
+  $('params').tBodies[0].innerHTML = rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+  const d = state.res.dropped;
+  $('dropped').innerHTML = `<p>${nf(state.res.inputPoints)} puntos leídos. Descartados: ${d.jump} por saltos de posición, ${d.hdop} por mala precisión, ${d.time} por hora repetida. Velocidades corregidas por el filtro de valores atípicos: ${d.speedOutliers}.</p>`;
+}
+
+// ---------- map ----------
+let proj = null;
+// Tile map when available; plain SVG trace otherwise.
+let rideMap = null;
+function useSvgMap() {
+  rideMap = null;
+  $('lmap').hidden = true;
+  $('map').removeAttribute('hidden'); // SVG elements have no .hidden property
+  if (state.res) { drawMap(); setCursor(state.cursor); }
+}
+if (window.RideMap) {
+  $('lmap').hidden = false;
+  rideMap = RideMap.create($('lmap'), { onPick: (i) => setCursor(i), onUnavailable: useSvgMap });
+}
+if (!rideMap) useSvgMap();
+
+function drawMap() {
+  if (rideMap) {
+    const s = state.res.summary, marks = [];
+    if (s.leanL) marks.push({ i: s.leanL.i, color: leanColor(s.leanL.value), label: `${nf(Math.abs(s.leanL.value))}° izq.` });
+    if (s.leanR) marks.push({ i: s.leanR.i, color: leanColor(s.leanR.value), label: `${nf(Math.abs(s.leanR.value))}° der.` });
+    rideMap.draw(state.res, { leanBin, colors: LEAN_COLORS, marks });
+    return;
+  }
+  const svg = $('map'), S = state.res.series, n = S.t.length;
+  const W = 400, H = 300, pad = 14;
+  if (!n) { svg.innerHTML = ''; return; }
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const lat0 = S.lat.reduce((a, b) => a + b, 0) / n, k = Math.cos(lat0 * Math.PI / 180);
+  const X = new Float64Array(n), Y = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    X[i] = S.lon[i] * k; Y[i] = -S.lat[i];
+    if (X[i] < minX) minX = X[i]; if (X[i] > maxX) maxX = X[i];
+    if (Y[i] < minY) minY = Y[i]; if (Y[i] > maxY) maxY = Y[i];
+  }
+  const sc = Math.min((W - 2 * pad) / (maxX - minX || 1e-9), (H - 2 * pad) / (maxY - minY || 1e-9));
+  const ox = (W - (maxX - minX) * sc) / 2, oy = (H - (maxY - minY) * sc) / 2;
+  for (let i = 0; i < n; i++) { X[i] = ox + (X[i] - minX) * sc; Y[i] = oy + (Y[i] - minY) * sc; }
+  proj = { X, Y };
+  // graticule
+  let grid = '';
+  for (let gx = 0; gx <= W; gx += 40) grid += `M${gx} 0V${H}`;
+  for (let gy = 0; gy <= H; gy += 40) grid += `M0 ${gy}H${W}`;
+  // one path per lean bin; skip points closer than ~0.6 px to keep big files light
+  const paths = ['', '', '', '', ''];
+  let lastBin = -1, px = -99, py = -99;
+  for (let i = 1; i < n; i++) {
+    if (S.segStart[i]) { lastBin = -1; continue; }
+    const b = leanBin(S.lean[i]);
+    const far = Math.abs(X[i] - px) + Math.abs(Y[i] - py) > 0.6;
+    if (b !== lastBin) { paths[b] += `M${X[i - 1].toFixed(1)} ${Y[i - 1].toFixed(1)}`; lastBin = b; px = -99; }
+    if (far || i === n - 1) { paths[b] += `L${X[i].toFixed(1)} ${Y[i].toFixed(1)}`; px = X[i]; py = Y[i]; }
+    else if (b !== leanBin(S.lean[i + 1] ?? null)) { paths[b] += `L${X[i].toFixed(1)} ${Y[i].toFixed(1)}`; }
+  }
+  const s = state.res.summary;
+  const mark = (v, side) => {
+    if (!v) return '';
+    const x = X[v.i], y = Y[v.i], lx = x > W - 90 ? x - 10 : x + 10, anchor = x > W - 90 ? 'end' : 'start';
+    return `<circle cx="${x}" cy="${y}" r="5" fill="${leanColor(v.value)}" stroke="var(--panel)" stroke-width="2"/>
+      <text x="${lx}" y="${y - 8}" text-anchor="${anchor}" font-weight="800" font-size="13" fill="var(--ink)" stroke="var(--panel)" stroke-width="3" paint-order="stroke">${nf(Math.abs(v.value))}° ${side}</text>`;
+  };
+  svg.innerHTML = `<path d="${grid}" stroke="var(--rule)" stroke-width=".6" fill="none"/>
+    ${paths.map((d, b) => d ? `<path d="${d}" fill="none" stroke="${LEAN_COLORS[b]}" stroke-width="${b ? 2.6 : 1.8}" stroke-linejoin="round" stroke-linecap="round"/>` : '').join('')}
+    <circle cx="${X[0]}" cy="${Y[0]}" r="5" fill="var(--panel)" stroke="var(--ink)" stroke-width="2.5"><title>Salida</title></circle>
+    <rect x="${X[n - 1] - 4.5}" y="${Y[n - 1] - 4.5}" width="9" height="9" fill="var(--ink)"><title>Llegada</title></rect>
+    ${mark(s.leanL, 'izq.')}${mark(s.leanR, 'der.')}
+    <g id="mapCur" visibility="hidden"><circle r="7" fill="none" stroke="var(--ink)" stroke-width="2.5"/><circle r="2.5" fill="var(--ink)"/></g>`;
+}
+
+$('map').addEventListener('click', (ev) => {
+  if (!proj) return;
+  const svg = $('map'), pt = svg.createSVGPoint();
+  pt.x = ev.clientX; pt.y = ev.clientY;
+  const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+  let best = -1, bd = Infinity;
+  for (let i = 0; i < proj.X.length; i++) {
+    const d = (proj.X[i] - p.x) ** 2 + (proj.Y[i] - p.y) ** 2;
+    if (d < bd) { bd = d; best = i; }
+  }
+  if (bd < 400) setCursor(best);
+});
+
+// ---------- charts ----------
+const CHARTS = [
+  { key: 'ele', title: 'Altitud', unit: 'm', fmt: (x) => nf(x), type: 'area' },
+  { key: 'v', title: 'Velocidad', unit: 'km/h', fmt: (x) => nf(x), type: 'line', scale: 3.6 },
+  { key: 'lean', title: 'Inclinación', unit: '° · arriba derecha, abajo izquierda', fmt: (x) => nf(Math.abs(x)) + '°', type: 'lean' },
+  { key: 'a', title: 'Aceleración', unit: 'g · arriba acelera, abajo frena', fmt: (x) => nf(x, 1), type: 'accel' }
+];
+$('charts').innerHTML = CHARTS.map((c) => `<div class="chart"><h3>${c.title} <span>${c.unit}</span></h3><svg id="c_${c.key}" tabindex="0" aria-label="Gráfica de ${c.title.toLowerCase()}"></svg></div>`).join('');
+
+function drawCharts() {
+  const S = state.res.series, n = S.t.length;
+  if (!n) { CHARTS.forEach((c) => ($('c_' + c.key).innerHTML = '')); return; }
+  const d0 = S.d[0], d1 = S.d[n - 1] || 1;
+  for (const c of CHARTS) {
+    const svg = $('c_' + c.key), W = Math.max(200, svg.clientWidth || 600), H = 120, L = 40, R = 6, T = 8, B = 20;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const cols = Math.max(1, Math.floor(W - L - R));
+    const mn = new Array(cols).fill(null), mx = new Array(cols).fill(null), sum = new Array(cols).fill(0), cnt = new Array(cols).fill(0);
+    const sc = c.scale || 1;
+    for (let i = 0; i < n; i++) {
+      const raw = S[c.key][i];
+      if (raw === null) continue;
+      const v = raw * sc, col = Math.min(cols - 1, Math.floor((S.d[i] - d0) / (d1 - d0) * cols));
+      if (mn[col] === null || v < mn[col]) mn[col] = v;
+      if (mx[col] === null || v > mx[col]) mx[col] = v;
+      sum[col] += v; cnt[col]++;
+    }
+    let lo = Infinity, hi = -Infinity;
+    for (let k = 0; k < cols; k++) if (mn[k] !== null) { lo = Math.min(lo, mn[k]); hi = Math.max(hi, mx[k]); }
+    if (!Number.isFinite(lo)) { svg.innerHTML = `<text x="${L}" y="${H / 2}">Sin datos</text>`; continue; }
+    if (c.type === 'lean') { const m = Math.max(20, Math.abs(lo), Math.abs(hi)); lo = -m; hi = m; }
+    else if (c.type === 'accel') { const m = Math.max(0.3, Math.abs(lo), Math.abs(hi)); lo = -m; hi = m; }
+    else if (c.type === 'line') { lo = 0; }
+    else { const p = (hi - lo) * 0.08 || 10; lo -= p; hi += p; }
+    const y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
+    const xc = (k) => L + k + 0.5;
+    let body = '';
+    if (c.type === 'area' || c.type === 'line') {
+      let line = '', area = '', open = false, first = 0;
+      for (let k = 0; k < cols; k++) {
+        if (!cnt[k]) { if (open && c.type === 'area') area += `L${xc(k - 1)} ${H - B}Z`; open = false; continue; }
+        const v = c.type === 'line' ? mx[k] : sum[k] / cnt[k];
+        if (!open) { line += `M${xc(k)} ${y(v).toFixed(1)}`; if (c.type === 'area') area += `M${xc(k)} ${H - B}L${xc(k)} ${y(v).toFixed(1)}`; first = k; open = true; }
+        else { line += `L${xc(k)} ${y(v).toFixed(1)}`; if (c.type === 'area') area += `L${xc(k)} ${y(v).toFixed(1)}`; }
+      }
+      if (open && c.type === 'area') area += `L${xc(cols - 1)} ${H - B}Z`;
+      void first;
+      body = (area ? `<path d="${area}" fill="var(--sea)" opacity=".9"/>` : '') + `<path d="${line}" fill="none" stroke="${c.type === 'area' ? 'var(--brown)' : 'var(--ink)'}" stroke-width="1.6" stroke-linejoin="round"/>`;
+    } else {
+      // signed bars from zero, coloured by magnitude
+      const paths = {};
+      const add = (color, k, v) => { paths[color] = (paths[color] || '') + `M${xc(k)} ${y(0).toFixed(1)}V${y(v).toFixed(1)}`; };
+      for (let k = 0; k < cols; k++) {
+        if (!cnt[k]) continue;
+        if (c.type === 'lean') {
+          if (mx[k] > 0) add(leanColor(mx[k]), k, mx[k]);
+          if (mn[k] < 0) add(leanColor(mn[k]), k, mn[k]);
+        } else {
+          if (mx[k] > 0) add('var(--acc)', k, mx[k]);
+          if (mn[k] < 0) add('var(--brk)', k, mn[k]);
+        }
+      }
+      body = Object.entries(paths).map(([col, d]) => `<path d="${d}" stroke="${col}" stroke-width="1.2"/>`).join('') +
+        `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)" stroke-width=".8"/>`;
+    }
+    // axes: 3 y ticks, km ticks
+    const ticks = c.type === 'lean' || c.type === 'accel' ? [hi * 0.75, 0, lo * 0.75] : [hi, (hi + lo) / 2, lo + (c.type === 'line' ? 0 : 0)];
+    const yt = ticks.map((v) => `<text x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${c.type === 'lean' ? nf(Math.abs(v)) + '°' : c.type === 'accel' ? nf(v, 1) : nf(v)}</text><line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="var(--rule)" stroke-width=".6"/>`).join('');
+    const km = (d1 - d0) / 1000, stepKm = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].find((s) => km / s <= Math.max(3, Math.floor(cols / 70))) || 1000;
+    let xt = '';
+    for (let v = 0; v <= km + 1e-9; v += stepKm) if (L + v / km * cols < W - R - 34) xt +=`<text x="${(L + v / km * cols).toFixed(1)}" y="${H - 4}" text-anchor="middle">${nf(v)}</text>`;
+    svg.innerHTML = yt + body + xt + `<text x="${W - R}" y="${H - 4}" text-anchor="end">km</text>` +
+      `<line class="cur" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--ink)" stroke-width="1.4" visibility="hidden"/>`;
+    svg._geo = { L, cols, d0, d1 };
+  }
+  if (state.cursor !== null) setCursor(state.cursor);
+}
+
+function indexAtDistance(dist) {
+  const d = state.res.series.d;
+  let lo = 0, hi = d.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (d[m] < dist) lo = m + 1; else hi = m; }
+  return lo;
+}
+
+function chartPointer(ev) {
+  const svg = ev.currentTarget, g = svg._geo;
+  if (!g) return;
+  const rect = svg.getBoundingClientRect();
+  const W = svg.viewBox.baseVal.width, x = (ev.clientX - rect.left) / rect.width * W;
+  const f = Math.min(1, Math.max(0, (x - g.L) / g.cols));
+  setCursor(indexAtDistance(g.d0 + f * (g.d1 - g.d0)));
+}
+CHARTS.forEach((c) => {
+  const svg = $('c_' + c.key);
+  svg.addEventListener('pointermove', chartPointer);
+  svg.addEventListener('pointerdown', chartPointer);
+  svg.addEventListener('keydown', (ev) => {
+    if (!state.res || !state.res.series.t.length) return;
+    const n = state.res.series.t.length, step = ev.shiftKey ? 60 : 5;
+    if (ev.key === 'ArrowRight') { setCursor(Math.min(n - 1, (state.cursor ?? 0) + step)); ev.preventDefault(); }
+    if (ev.key === 'ArrowLeft') { setCursor(Math.max(0, (state.cursor ?? 0) - step)); ev.preventDefault(); }
+  });
+});
+
+// Links to open a point in a map app (handy to navigate there). Without tiles
+// (offline, or inside a Claude artifact) they are the only way to see the place.
+// Default point: the max lean.
+function updateMapLinks(i) {
+  const el = $('maplinks'), r = state.res;
+  if (!r || !r.series.t.length) { el.textContent = ''; return; }
+  const s = r.summary, S = r.series;
+  let label = 'punto seleccionado';
+  if (i === null) {
+    const best = [s.leanL, s.leanR].filter(Boolean).sort((a, b) => Math.abs(b.value) - Math.abs(a.value))[0];
+    i = best ? best.i : 0;
+    label = best ? `curva más inclinada (${nf(Math.abs(best.value))}°)` : 'salida';
+  }
+  const lat = S.lat[i].toFixed(5), lon = S.lon[i].toFixed(5);
+  el.innerHTML = (rideMap ? '' : 'Sin mapa de fondo: no se pueden cargar los mapas (sin conexión, o dentro de Claude). ') +
+    `Abre la ${label}, km ${nf(S.d[i] / 1000, 1)}, en: ` +
+    `<a href="https://www.openstreetmap.org/?mlat=${lat}&amp;mlon=${lon}#map=17/${lat}/${lon}" target="_blank" rel="noopener">OpenStreetMap</a>` +
+    `<a href="https://www.google.com/maps/search/?api=1&amp;query=${lat},${lon}" target="_blank" rel="noopener">Google Maps</a>`;
+}
+
+function setCursor(i) {
+  state.cursor = i;
+  updateMapLinks(i);
+  const S = state.res && state.res.series;
+  const mc = document.getElementById('mapCur');
+  if (i === null || !S || !S.t.length) {
+    if (mc) mc.setAttribute('visibility', 'hidden');
+    if (rideMap) rideMap.cursor(null);
+    document.querySelectorAll('.chart .cur').forEach((l) => l.setAttribute('visibility', 'hidden'));
+    $('readout').textContent = 'Toca o pasa el dedo por una gráfica o por la traza.';
+    return;
+  }
+  if (rideMap) rideMap.cursor(i);
+  if (mc && proj) { mc.setAttribute('transform', `translate(${proj.X[i]} ${proj.Y[i]})`); mc.setAttribute('visibility', 'visible'); }
+  CHARTS.forEach((c) => {
+    const svg = $('c_' + c.key), g = svg._geo, line = svg.querySelector('.cur');
+    if (!g || !line) return;
+    const x = (g.L + (S.d[i] - g.d0) / (g.d1 - g.d0 || 1) * g.cols).toFixed(1);
+    line.setAttribute('x1', x); line.setAttribute('x2', x); line.setAttribute('visibility', 'visible');
+  });
+  const lean = S.lean[i], a = S.a[i];
+  $('readout').innerHTML = [
+    `<span>km <b>${nf(S.d[i] / 1000, 1)}</b></span>`,
+    `<span>${esc(dateFmt(S.t[i], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</span>`,
+    `<span><b>${kmh(S.v[i])}</b> km/h</span>`,
+    `<span>inclinación <b>${lean === null ? '–' : nf(Math.abs(lean)) + '° ' + (lean < 0 ? 'izq.' : 'der.')}</b></span>`,
+    `<span>${a === null ? 'aceleración –' : a < 0 ? `frenada <b>${nf(-a, 2)} g</b>` : `aceleración <b>${nf(a, 2)} g</b>`}</span>`,
+    `<span>altitud <b>${S.ele[i] === null ? '–' : nf(S.ele[i]) + ' m'}</b></span>`
+  ].join('');
+}
+
+// list rows -> cursor
+['tCurves', 'tBrakes', 'tAccels'].forEach((id) => {
+  const tb = $(id).tBodies[0];
+  const pick = (tr) => {
+    if (!tr || tr.dataset.i === undefined) return;
+    document.querySelectorAll('tbody tr.on').forEach((r) => r.classList.remove('on'));
+    tr.classList.add('on');
+    setCursor(+tr.dataset.i);
+    $('lmap').parentElement.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+  tb.addEventListener('click', (ev) => pick(ev.target.closest('tr')));
+  tb.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(ev.target.closest('tr')); } });
+});
+
+// export full lists as rows
+addEventListener('claude:export', (e) => {
+  if (!state.res) return;
+  const S = state.res.series;
+  e.detail.setRows('#tCurves', state.res.curves.map((c, k) => ({
+    'Curva': `${k + 1}. ${c.peakValue < 0 ? 'Izquierda' : 'Derecha'}`, 'Inclinación (°)': nf(Math.abs(c.peakValue)),
+    'Velocidad (km/h)': kmh(c.vPeak), 'Km': nf(S.d[c.peak] / 1000, 1) })));
+  const ev = (list) => list.map((c) => ({ 'Velocidad (km/h)': `${kmh(c.vStart)} → ${kmh(c.vEnd)}`, 'Pico (g)': nf(Math.abs(c.peakValue), 2),
+    'Duración (s)': nf(c.duration), 'Km': nf(S.d[c.peak] / 1000, 1) }));
+  e.detail.setRows('#tBrakes', ev(state.res.brakes));
+  e.detail.setRows('#tAccels', ev(state.res.accels));
+});
+
+// ---------- events ----------
+$('file').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) loadFile(f); e.target.value = ''; });
+$('days').addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (!b) return; state.day = +b.dataset.day; run(); });
+$('win').addEventListener('change', () => { try { localStorage.setItem('gpxLeanWin', $('win').value); } catch (_) {} if (state.file) run(); });
+let dragDepth = 0;
+addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', (e) => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging');
+  const f = e.dataTransfer && e.dataTransfer.files[0];
+  if (f) loadFile(f);
+});
+const chartsObs = new ResizeObserver(() => { if (state.res) drawCharts(); });
+chartsObs.observe($('charts'));
+
+// ---------- start ----------
+try { const w = localStorage.getItem('gpxLeanWin'); if (w && [...$('win').options].some((o) => o.value === w)) $('win').value = w; } catch (_) {}
+setData({ name: 'ejemplo', title: '', creator: '', points: synthRoute(), sample: true });
+
+// Installed app: offline shell and "Share" target (see sw.js and manifest).
+if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') {
+  navigator.serviceWorker?.register('sw.js').catch(() => {});
+}
+// A GPX shared from another app arrives through the service worker's cache.
+if (new URLSearchParams(location.search).has('shared') && 'caches' in window) {
+  (async () => {
+    try {
+      const cache = await caches.open('gpx-share');
+      const resp = await cache.match('shared.gpx');
+      if (!resp) return;
+      const name = decodeURIComponent(resp.headers.get('X-File-Name') || 'compartido.gpx');
+      await loadFile(new File([await resp.blob()], name));
+      await cache.delete('shared.gpx');
+    } catch (err) {
+      $('warn').textContent = 'No se pudo abrir el archivo compartido: ' + err.message;
+    } finally {
+      history.replaceState(null, '', location.pathname);
+    }
+  })();
+}
+}
+</script>
+</body>
+</html>
