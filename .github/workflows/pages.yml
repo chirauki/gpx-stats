@@ -1,0 +1,42 @@
+# Deploys the static site to GitHub Pages, stamping the deployed commit SHA
+# and build time into index.html (shown in the page footer).
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build site with version stamp
+        run: |
+          mkdir _site
+          cp index.html analyze.js map.js sw.js manifest.webmanifest icon-192.png icon-512.png _site/
+          sed -i "s/__BUILD_SHA__/${GITHUB_SHA}/; s/__BUILD_TIME__/$(date -u +%Y-%m-%dT%H:%M:%SZ)/" _site/index.html
+          grep -q "${GITHUB_SHA}" _site/index.html
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

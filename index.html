@@ -247,7 +247,8 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:6px 24px;justify-content:space-betw
 <footer class="band">
   <div class="wrap">
     <span data-i18n="privacy">Tus GPX no salen de tu dispositivo. Mapa © colaboradores de OpenStreetMap.</span>
-    <a href="https://github.com/chirauki/gpx-stats" target="_blank" rel="noopener" data-i18n="source">Código en GitHub</a>
+    <span><a href="https://github.com/chirauki/gpx-stats" target="_blank" rel="noopener" data-i18n="source">Código en GitHub</a>
+      · <span id="build" data-sha="__BUILD_SHA__" data-time="__BUILD_TIME__"></span></span>
   </div>
 </footer>
 
@@ -319,7 +320,8 @@ const I18N = {
       ['En movimiento', `> ${nf(p.movingMinSpeedMs * 3.6)} km/h`]
     ],
     dropped: (n, d) => `${n} puntos leídos. Descartados: ${d.jump} por saltos de posición, ${d.hdop} por mala precisión, ${d.time} por hora repetida. Velocidades corregidas por el filtro de valores atípicos: ${d.speedOutliers}.`,
-    privacy: 'Tus GPX no salen de tu dispositivo. Mapa © colaboradores de OpenStreetMap.', source: 'Código en GitHub'
+    privacy: 'Tus GPX no salen de tu dispositivo. Mapa © colaboradores de OpenStreetMap.', source: 'Código en GitHub',
+    version: 'versión {sha}, desplegada el {date}', versionLocal: 'versión local (sin desplegar)'
   },
   en: {
     locale: 'en-GB',
@@ -377,7 +379,8 @@ const I18N = {
       ['Moving', `> ${nf(p.movingMinSpeedMs * 3.6)} km/h`]
     ],
     dropped: (n, d) => `${n} points read. Discarded: ${d.jump} position jumps, ${d.hdop} poor accuracy, ${d.time} repeated timestamps. Speeds corrected by the outlier filter: ${d.speedOutliers}.`,
-    privacy: 'Your GPX files never leave your device. Map © OpenStreetMap contributors.', source: 'Source on GitHub'
+    privacy: 'Your GPX files never leave your device. Map © OpenStreetMap contributors.', source: 'Source on GitHub',
+    version: 'version {sha}, deployed {date}', versionLocal: 'local version (not deployed)'
   }
 };
 
@@ -399,12 +402,24 @@ const t = (key, vars) => {
   return vars ? s.replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? '')) : s;
 };
 
+// Deployed commit, stamped into data-sha/data-time by the Pages workflow
+// (.github/workflows/pages.yml). Unstamped placeholders mean a local copy.
+function renderBuild() {
+  const el = $('build'), sha = el.dataset.sha || '', time = el.dataset.time || '';
+  if (!/^[0-9a-f]{40}$/.test(sha)) { el.textContent = t('versionLocal'); return; }
+  const date = new Date(time);
+  const when = isNaN(date) ? '' : date.toLocaleString(t('locale'), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const [pre, post] = t('version', { sha: '\u0000', date: when }).split('\u0000');
+  el.innerHTML = `${esc(pre)}<a href="https://github.com/chirauki/gpx-stats/commit/${sha}" target="_blank" rel="noopener"><code>${sha.slice(0, 7)}</code></a>${esc(post)}`;
+}
+
 function applyStatic() {
   document.documentElement.lang = lang;
   document.title = t('title');
   document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
   document.querySelectorAll('[data-i18n-html]').forEach((el) => { el.innerHTML = t(el.dataset.i18nHtml); });
   document.querySelectorAll('[data-i18n-aria]').forEach((el) => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
+  renderBuild();
   $('lang').textContent = t('langBtn');
   $('lang').setAttribute('aria-label', t('langAria'));
   $('mapfull').textContent = $('mapbox').classList.contains('full') ? t('collapse') : t('expand');
